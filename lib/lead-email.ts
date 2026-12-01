@@ -21,11 +21,13 @@ const SITE = {
   brand: PUBLIC_SITE.brand,
   contactEmail: PUBLIC_SITE.email,
   signOff: `Váš tým ${PUBLIC_SITE.controller.name} (${PUBLIC_SITE.brandName})`,
-  phones: [{ tel: PUBLIC_SITE.phonePrimaryTel, display: PUBLIC_SITE.phonePrimary }],
+  /** Shown as plain text — never as a `tel:` link. */
+  phones: [PUBLIC_SITE.phonePrimary],
 } as const
 
 const PRODUCT = "Podnikatelský úvěr bez zástavy nemovitosti"
 const ACCENT = "#4CAF50"
+const TEXT = "#333333"
 const CALLBACK_ONLY_AMOUNT = "--- Pouze požadavek na zavolání ---"
 const PLACEHOLDER = "---"
 
@@ -74,8 +76,9 @@ function propertyHtmlRows(property: PropertyDetails | null): string {
 }
 
 /**
- * Compact E.164-style number for `tel:` links (no spaces).
+ * Compact E.164-style number (no spaces).
  * `+420 728 020 048` → `+420728020048`
+ * Returned for callers; e-mail HTML does not wrap it in a `tel:` link.
  */
 export function normalizePhoneForTel(phone: string): string {
   const trimmed = phone.trim()
@@ -113,6 +116,55 @@ function escapeHtml(value: string): string {
     .replace(/"/g, "&quot;")
 }
 
+/**
+ * Phone or e-mail as selectable body text. No `tel:` / `mailto:` href and no
+ * zero-width characters, so a copy-paste stays clean.
+ */
+function plainContact(value: string): string {
+  return `<span style="color: ${TEXT}; text-decoration: none;">${escapeHtml(value)}</span>`
+}
+
+/**
+ * Document wrapper so clients honor format-detection. The CSS resets Apple
+ * data-detector links (and any `tel:` / `mailto:` / `sms:` a client injects)
+ * to body text. `https:` links are left clickable.
+ */
+function wrapEmailDocument(innerHtml: string): string {
+  return `<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="format-detection" content="telephone=no, email=no, address=no, date=no">
+<style>
+  a[x-apple-data-detectors],
+  a[x-apple-data-detectors] *,
+  span.apple-data-detectors,
+  #MessageViewBody a[x-apple-data-detectors] {
+    color: inherit !important;
+    text-decoration: none !important;
+    font-size: inherit !important;
+    font-family: inherit !important;
+    font-weight: inherit !important;
+    line-height: inherit !important;
+    pointer-events: none !important;
+  }
+  a[href^="tel:"],
+  a[href^="mailto:"],
+  a[href^="sms:"] {
+    color: ${TEXT} !important;
+    text-decoration: none !important;
+    font-weight: inherit !important;
+    pointer-events: none !important;
+    cursor: text !important;
+  }
+</style>
+</head>
+<body style="margin: 0; padding: 0; color: ${TEXT};">
+${innerHtml}
+</body>
+</html>`
+}
+
 /** Brand domain for notify subject and Zdroj, e.g. `PenizeBezZastavy.cz`. */
 function notifyDomainTag(): string {
   return SITE.brandName
@@ -145,22 +197,17 @@ export type BuiltLeadEmails = {
 function buildNotifyHtml(fields: {
   source: string
   name: string
-  phoneTel: string
   phoneDisplay: string
   email: string
   amount: string
   ip: string
   property: PropertyDetails | null
 }): string {
-  const emailCell = fields.email
-    ? `<a href="mailto:${escapeHtml(fields.email)}" style="color: ${ACCENT}; text-decoration: none;">${escapeHtml(fields.email)}</a>`
-    : escapeHtml(PLACEHOLDER)
-  const phoneCell = fields.phoneTel
-    ? `<a href="tel:${escapeHtml(fields.phoneTel)}" style="color: ${ACCENT}; text-decoration: none;">${escapeHtml(fields.phoneDisplay)}</a>`
-    : escapeHtml(fields.phoneDisplay || PLACEHOLDER)
+  const emailCell = fields.email ? plainContact(fields.email) : escapeHtml(PLACEHOLDER)
+  const phoneCell = fields.phoneDisplay ? plainContact(fields.phoneDisplay) : escapeHtml(PLACEHOLDER)
 
-  return `
-<div style="font-family: system-ui, sans-serif, Arial; font-size: 14px; color: #333333; max-width: 450px; border: 1px solid #e0e0e0; border-radius: 8px; padding: 20px; background-color: #ffffff;">
+  return wrapEmailDocument(`
+<div style="font-family: system-ui, sans-serif, Arial; font-size: 14px; color: ${TEXT}; max-width: 450px; border: 1px solid #e0e0e0; border-radius: 8px; padding: 20px; background-color: #ffffff;">
   <div style="display: flex; align-items: center; margin-bottom: 20px; padding-bottom: 10px; border-bottom: 2px solid ${ACCENT};">
     <div style="padding: 6px 10px; background-color: #e8f5e9; border-radius: 5px; font-size: 20px; line-height: 1;">
       <span style="color: ${ACCENT};">🏠</span>
@@ -200,7 +247,7 @@ function buildNotifyHtml(fields: {
     <div style="font-size: 13px; color: ${ACCENT}; margin-bottom: 3px;">POŽADOVANÁ ČÁSTKA</div>
     <div style="font-size: 22px; font-weight: bold; color: ${ACCENT};">${escapeHtml(fields.amount)}</div>
   </div>
-</div>`.trim()
+</div>`.trim())
 }
 
 /** Client confirmation HTML — property-loan copy only (no cars / generic dual-product). */
@@ -209,16 +256,11 @@ function buildClientHtml(fields: {
   amount: string
   property: PropertyDetails | null
 }): string {
-  const phoneLines = SITE.phones
-    .map(
-      (p) =>
-        `<a style="color: ${ACCENT}; text-decoration: none;" href="tel:${escapeHtml(p.tel)}">${escapeHtml(p.display)}</a>`,
-    )
-    .join("<br>\n      ")
+  const phoneLines = SITE.phones.map((phone) => plainContact(phone)).join("<br>\n      ")
   const contactEmail = SITE.contactEmail
 
-  return `
-<div style="font-family: system-ui, sans-serif, Arial; font-size: 14px; color: #333333; max-width: 600px; margin: 0 auto; border: 1px solid #e0e0e0; border-radius: 8px; padding: 20px; background-color: #ffffff;">
+  return wrapEmailDocument(`
+<div style="font-family: system-ui, sans-serif, Arial; font-size: 14px; color: ${TEXT}; max-width: 600px; margin: 0 auto; border: 1px solid #e0e0e0; border-radius: 8px; padding: 20px; background-color: #ffffff;">
   <div style="color: #0D1B2A; font-size: 20px; font-weight: bold; margin-bottom: 20px; border-bottom: 2px solid ${ACCENT}; padding-bottom: 10px;">Dobrý den, děkujeme za Vaši poptávku!</div>
   <div style="margin-bottom: 25px;">Potvrzujeme, že jsme Vaši žádost o podnikatelský úvěr bez zástavy nemovitosti přijali. Brzy se s Vámi spojíme.</div>
   <div style="padding: 15px; background-color: #f7f7f7; border-radius: 6px; border: 1px solid #e8f5e9;">
@@ -254,14 +296,14 @@ function buildClientHtml(fields: {
     <p style="margin: 5px 0;">📞 Telefon:<br>
       ${phoneLines}
     </p>
-    <p style="margin: 5px 0;">📧 E-mail: <a style="color: ${ACCENT}; text-decoration: none;" href="mailto:${escapeHtml(contactEmail)}">${escapeHtml(contactEmail)}</a></p>
+    <p style="margin: 5px 0;">📧 E-mail: ${plainContact(contactEmail)}</p>
   </div>
   <div style="margin-top: 30px;">
     <p style="margin: 0;">Těšíme se na spolupráci!</p>
     <p style="margin: 5px 0 0 0;">S pozdravem,</p>
     <p style="margin: 0; font-weight: bold; color: #0D1B2A;">${escapeHtml(SITE.signOff)}</p>
   </div>
-</div>`.trim()
+</div>`.trim())
 }
 
 export function buildLeadEmails(params: LeadPayload & { ip: string }): BuiltLeadEmails {
@@ -300,7 +342,6 @@ export function buildLeadEmails(params: LeadPayload & { ip: string }): BuiltLead
   const notifyHtml = buildNotifyHtml({
     source: sourceDisplay,
     name,
-    phoneTel: phoneTel || params.phone.trim(),
     phoneDisplay,
     email,
     amount,
@@ -310,7 +351,7 @@ export function buildLeadEmails(params: LeadPayload & { ip: string }): BuiltLead
 
   const clientNameForBody = callback ? PLACEHOLDER : name
   const clientSubject = `Potvrzení přijetí poptávky – ${SITE.brandName}`
-  const phonesText = SITE.phones.map((p) => p.display).join(" / ")
+  const phonesText = SITE.phones.join(" / ")
   const clientText = [
     "Dobrý den, děkujeme za Vaši poptávku!",
     "",
