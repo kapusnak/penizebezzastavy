@@ -117,11 +117,13 @@ function escapeHtml(value: string): string {
 }
 
 /**
- * Phone or e-mail as selectable body text. No `tel:` / `mailto:` href and no
- * zero-width characters, so a copy-paste stays clean.
+ * Phone or e-mail inside an anchor with no `href`. Gmail skips autolinking
+ * text that is already in an `<a>`, and without `href` the anchor is not
+ * tappable. The text node is exactly the value — no extra spaces, no
+ * zero-width characters.
  */
 function plainContact(value: string): string {
-  return `<span style="color: ${TEXT}; text-decoration: none;">${escapeHtml(value)}</span>`
+  return `<a style="color:${TEXT};text-decoration:none;cursor:text;pointer-events:none;">${escapeHtml(value)}</a>`
 }
 
 /**
@@ -156,6 +158,12 @@ function wrapEmailDocument(innerHtml: string): string {
     font-weight: inherit !important;
     pointer-events: none !important;
     cursor: text !important;
+  }
+  a:not([href]) {
+    color: ${TEXT} !important;
+    text-decoration: none !important;
+    cursor: text !important;
+    pointer-events: none !important;
   }
 </style>
 </head>
